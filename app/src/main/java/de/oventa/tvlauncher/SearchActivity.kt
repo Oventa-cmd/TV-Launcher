@@ -74,7 +74,7 @@ class SearchActivity : ComponentActivity() {
         Sounds.init(this)
         Watchlist.init(this)
         val voice = intent?.getBooleanExtra("voice", false) == true
-        setContent { SearchScreen(this, voice) }
+        setContent { LauncherTheme { SearchScreen(this, voice) } }
     }
 
     override fun onResume() {

@@ -10,11 +10,13 @@ Schlichter Startbildschirm für Fire TV / Google TV / Android TV (Kotlin, Jetpac
 - Glasoptik (Dock, Uhr, Eingänge, Einstellungen); Kacheln passen sich der Breite an, nichts wird abgeschnitten
 - Eingänge sortiert: HDMI 1 links … HDMI 4 rechts
 - Hauptmenü-Taste: Guide öffnet den Startbildschirm; andere Taste unter Einstellungen → Fernbedienung anlernbar (braucht den Home-Dienst)
-- Einstellungen über die **Menü-Taste** (≡) oder das Zahnrad: Hintergrund, Apps ein/aus, Reihenfolge (◀ ▶), Eingänge
+- Einstellungen über die **Menü-Taste** (≡) oder das Zahnrad, aufgebaut wie die Android-TV-Systemeinstellungen (und wie in StreamTV): links die Bereiche (Hintergrund, Startbildschirm, Watchlist, StreamTV, Begrüßung & Effekte, Fernbedienung, Bildschirmschoner, Updates, System), rechts die Einstellungen. ▲▼ wechselt den Bereich, ▶/OK springt hinein, ◀ bzw. Zurück wieder hinaus
+- Look wie StreamTV (Design „Abyss“): Schrift Inter (OFL, siehe `LICENSE-Inter.txt`), Fokus = helle Fläche in der Akzentfarbe, die StreamTV vorgibt (Einstellungen → Darstellung)
+- Intro und Begrüßung nur beim Drücken der Home-Taste; kommt man per Zurück aus einer App, steht der Startbildschirm sofort da
 - Standard-Apps: SmartTube, Netflix, Twitch, Jellyfin, ProtonVPN, Kodi (YouTube versteckt, nicht gelöscht)
 - Home-Taste: optionaler Bedienungshilfe-Dienst `HomeRedirectService` öffnet diesen Launcher, sobald die Original-Startseite erscheint (Fire TV: Amazon, Google TV: `launcherx`). Er liest keine Bildschirminhalte.
 
-- **StreamTV-Anbindung:** Reiter „Weiterschauen in StreamTV“ in der Watchlist-Zeile (angefangene Folgen mit Fortschritt, OK = direkt weiterschauen); in den Detailansichten „▶ In StreamTV weiterschauen / abspielen“ (Deep Link `streamtv://…`)
+- **StreamTV-Anbindung:** Reiter „Weiterschauen in StreamTV“ in der Watchlist-Zeile (angefangene Folgen mit Fortschritt, OK = direkt weiterschauen); in den Detailansichten „▶ In StreamTV weiterschauen / abspielen“ (Deep Link `streamtv://…`); Bereich „StreamTV“ in den Einstellungen (öffnen, StreamTV-Einstellungen, Suche). Umgekehrt öffnet StreamTV unter Einstellungen → TV-Launcher die Launcher-Einstellungen (`am start -n de.oventa.tvlauncher/.MainActivity --es open settings`)
 
 Jeder Push auf `main` baut per GitHub Actions eine APK und veröffentlicht sie als Release.
 
