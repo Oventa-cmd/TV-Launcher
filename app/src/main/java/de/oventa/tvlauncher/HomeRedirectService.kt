@@ -72,7 +72,7 @@ class HomeRedirectService : AccessibilityService() {
     override fun onKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
-            handleVolume(event)
+            handleVolume(code, event.action, event.repeatCount)
             return false   // Taste immer unveraendert weitergeben
         }
         if (LauncherMemory.learningKey.value) {
@@ -107,16 +107,20 @@ class HomeRedirectService : AccessibilityService() {
     private var volDir = 0
     private var systemRepeats = false
 
-    private fun handleVolume(e: KeyEvent) {
-        when (e.action) {
+    // Google TV / TCL: Die Lautstaerke-Tasten werden schon im WindowManager verarbeitet
+    // (TV-Routing) und erreichen weder den Tastenfilter noch eine App, Wiederholungen gibt
+    // es dort gar nicht. Druecken und Loslassen erkennen wir dann ueber das Systemlog
+    // ("dispatching volume key ..."), siehe startLogWatcher().
+    private fun handleVolume(keyCode: Int, action: Int, repeatCount: Int) {
+        when (action) {
             KeyEvent.ACTION_DOWN -> {
-                if (e.repeatCount > 0) {
+                if (repeatCount > 0) {
                     // System wiederholt selbst: eigene Wiederholung dauerhaft aus
                     systemRepeats = true; stopVolume(); return
                 }
                 if (systemRepeats) return
                 stopVolume()
-                volDir = if (e.keyCode == KeyEvent.KEYCODE_VOLUME_UP) android.media.AudioManager.ADJUST_RAISE else android.media.AudioManager.ADJUST_LOWER
+                volDir = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) android.media.AudioManager.ADJUST_RAISE else android.media.AudioManager.ADJUST_LOWER
                 handler.postDelayed(volRepeat, VOL_DELAY_MS)
             }
             KeyEvent.ACTION_UP -> stopVolume()
@@ -240,6 +244,7 @@ class HomeRedirectService : AccessibilityService() {
                 logProc = p
                 p.inputStream.bufferedReader().useLines { lines ->
                     for (l in lines) {
+                        if (l.contains("dispatching volume key")) { onVolumeLog(l); continue }
                         if (l.contains("KEYCODE_HOME") && l.contains("ACTION_DOWN")) {
                             val now = SystemClock.elapsedRealtime()
                             if (now - lastLogHome < 700) continue
@@ -251,6 +256,24 @@ class HomeRedirectService : AccessibilityService() {
                 }
             } catch (_: Exception) { }
         }.apply { isDaemon = true; name = "home-log"; start() }
+    }
+
+    private val repeatRx = Regex("repeatCount=(\\d+)")
+
+    /** Lautstaerke-Taste aus dem Systemlog (Geraete mit TV-Routing, z. B. TCL Google TV). */
+    private fun onVolumeLog(l: String) {
+        val code = when {
+            l.contains("KEYCODE_VOLUME_UP") -> KeyEvent.KEYCODE_VOLUME_UP
+            l.contains("KEYCODE_VOLUME_DOWN") -> KeyEvent.KEYCODE_VOLUME_DOWN
+            else -> return
+        }
+        val action = when {
+            l.contains("ACTION_DOWN") -> KeyEvent.ACTION_DOWN
+            l.contains("ACTION_UP") -> KeyEvent.ACTION_UP
+            else -> return
+        }
+        val rc = repeatRx.find(l)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        handler.post { handleVolume(code, action, rc) }
     }
 
     override fun onInterrupt() {}
