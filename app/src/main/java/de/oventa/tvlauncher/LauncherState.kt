@@ -27,6 +27,19 @@ object LauncherMemory {
     /** StreamTV-Reiter einmal nach dem Start vorne zeigen. */
     @Volatile var stvShown = false
 
+    /** Intro nur beim Aufruf per Home-Taste (neuer Intent), nicht bei der Rueckkehr aus einer App per Zurueck. */
+    @Volatile var introWanted = true
+    /** Zaehlt die Aufrufe per Home – Begruessung erscheint nur dann neu. */
+    val homeTick = androidx.compose.runtime.mutableStateOf(0)
+    fun takeIntro(): Boolean {
+        val w = introWanted
+        introWanted = false
+        if (w) homeTick.value = homeTick.value + 1
+        return w
+    }
+    /** Von aussen angeforderte Ansicht, z. B. "settings" (aus StreamTV). */
+    val openReq = androidx.compose.runtime.mutableStateOf<String?>(null)
+
     fun keyName(code: Int): String = when (code) {
         0 -> "aus"
         android.view.KeyEvent.KEYCODE_GUIDE -> "Guide"
@@ -210,6 +223,9 @@ class LauncherState(
         try { ctx.startActivity(Intent(ctx, WatchlistLoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { }
     }
     fun isInstalled(pkg: String) = Apps.isInstalled(ctx, pkg)
+
+    /** StreamTV normal starten. */
+    fun launchStreamTV() = launch(StreamTV.PKG)
 
     /** StreamTV per Deep Link oeffnen (Folge fortsetzen, Serie abspielen …). */
     fun openStreamTV(uri: String) {

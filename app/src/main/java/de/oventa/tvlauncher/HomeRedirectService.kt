@@ -203,7 +203,7 @@ class HomeRedirectService : AccessibilityService() {
             val v = ComposeView(this).apply {
                 setViewTreeLifecycleOwner(owner)
                 setViewTreeSavedStateRegistryOwner(owner)
-                setContent { LauncherScreen(state, isOverlay = true) }
+                setContent { LauncherTheme { LauncherScreen(state, isOverlay = true) } }
             }
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,

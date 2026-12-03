@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 object StreamTV {
     const val PKG = "de.oventa.streamtv"
     private val URI = Uri.parse("content://de.oventa.streamtv.continue/items")
+    private val THEME = Uri.parse("content://de.oventa.streamtv.continue/theme")
 
     data class Cont(
         val id: String, val show: String, val season: Int, val episode: Int, val title: String,
@@ -50,6 +51,11 @@ object StreamTV {
                 } ?: emptyList()
             } catch (_: Exception) { emptyList() }   // alte StreamTV-Version ohne Schnittstelle
         }
+        // Akzentfarbe von StreamTV uebernehmen (aeltere StreamTV-Versionen liefern keine)
+        val accent = if (!inst) null else withContext(Dispatchers.IO) {
+            try { c.contentResolver.query(THEME, null, null, null, null)?.use { cur -> if (cur.moveToFirst()) cur.getString(0) else null } } catch (_: Exception) { null }
+        }
+        Look.setAccent(accent)
         installed.value = inst
         items.value = list
     }
@@ -57,6 +63,11 @@ object StreamTV {
     /** Deep-Link fuer einen TMDB-Titel; play = beim Anbieter suchen und direkt abspielen. */
     fun titleUri(type: String, id: Int, play: Boolean, next: Pair<Int, Int>? = null): String =
         "streamtv://title/$type/$id" + (if (play) "?play=1" + (next?.let { "&s=${it.first}&e=${it.second}" } ?: "") else "")
+
+    fun version(c: Context): String = try { c.packageManager.getPackageInfo(PKG, 0).versionName ?: "" } catch (_: Exception) { "" }
+
+    /** StreamTV normal starten (wie die Kachel). */
+    fun launch(c: Context): Boolean = Apps.launch(c, PKG)
 
     fun open(c: Context, uri: String): Boolean = try {
         c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(PKG).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

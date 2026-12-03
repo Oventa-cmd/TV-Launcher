@@ -106,7 +106,8 @@ val ROTATE_STEPS = listOf(0, 5, 15, 60)
 private val White = Color.White
 private val Muted = Color.White.copy(alpha = 0.66f)
 private val Smooth = spring<Float>(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
-private val Accent = Color(0xFF9CC8FF)
+/** Akzent = Akzentfarbe aus StreamTV (Standard Weiß). */
+private val Accent: Color get() = Look.accent
 private const val INTRO_MS = 1700
 
 /** Weiches Ueberschwingen ("fliegt rein und federt nach"). */
@@ -122,7 +123,7 @@ private fun raw(p: Float, start: Float, len: Float) = ((p - start) / len).coerce
 private fun seg(p: Float, start: Float, len: Float) = FastOutSlowInEasing.transform(raw(p, start, len))
 
 /** Glasoptik ohne Weichzeichner (Fire OS 7 kann keinen Hintergrund-Blur): Verlauf + Lichtkante. */
-private fun Modifier.glass(shape: Shape, focused: Boolean = false, strength: Float = 1f): Modifier = this
+internal fun Modifier.glass(shape: Shape, focused: Boolean = false, strength: Float = 1f): Modifier = this
     .background(
         Brush.verticalGradient(
             listOf(
@@ -200,7 +201,17 @@ fun LauncherScreen(state: LauncherState, isOverlay: Boolean = false) {
         if (wlDetail != null) wlWasOpen = true
         else if (wlWasOpen) { wlWasOpen = false; delay(80); try { wlFirst.requestFocus() } catch (_: Exception) { } }
     }
-    var appsPage by remember { mutableStateOf(false) }
+    var settingsCat by remember { mutableStateOf<String?>(null) }
+    // Aus StreamTV angefordert: Einstellungen direkt oeffnen
+    val openReq = LauncherMemory.openReq.value
+    LaunchedEffect(openReq) {
+        if (openReq != null && !isOverlay) {
+            LauncherMemory.openReq.value = null
+            wlDetail = null
+            settingsCat = openReq.substringAfter(':', "").ifBlank { null }
+            if (openReq.startsWith("settings")) { settingsOpen = true; Sounds.open() }
+        }
+    }
     var focusedLabel by remember { mutableStateOf(LauncherMemory.focusedLabel) }
     val firstTile = remember { FocusRequester() }
     val gear = remember { FocusRequester() }
@@ -220,7 +231,9 @@ fun LauncherScreen(state: LauncherState, isOverlay: Boolean = false) {
     }
 
     LaunchedEffect(resumeTick) {
-        if (anims && LauncherMemory.claimIntro(force = isOverlay)) {
+        // Intro nur bei Home (neuer Aufruf); kommt man per Zurueck aus einer App, steht der Startbildschirm sofort da
+        val home = LauncherMemory.takeIntro() || isOverlay
+        if (anims && home && LauncherMemory.claimIntro(force = isOverlay)) {
             settingsOpen = false
             // Eigener Scope: ein zweiter Resume-Tick bricht die laufende Intro nicht ab
             scope.launch {
@@ -249,17 +262,15 @@ fun LauncherScreen(state: LauncherState, isOverlay: Boolean = false) {
                 when {
                     e.key == Key.Menu && e.type == KeyEventType.KeyUp -> {
                         settingsOpen = !settingsOpen
-                        appsPage = false
+                        settingsCat = null
                         if (settingsOpen) Sounds.open() else Sounds.close()
                         true
                     }
-                    // Zurueck: schliesst die Einstellungen, verlaesst den Launcher aber nie
+                    // Einstellungen behandeln Zurueck selbst (Liste ↔ Inhalt ↔ schliessen)
+                    e.key == Key.Back && settingsOpen -> false
+                    // Zurueck: schliesst die Detailansicht, verlaesst den Launcher aber nie
                     e.key == Key.Back -> {
                         if (e.type == KeyEventType.KeyUp && wlDetail != null) { wlDetail = null; Sounds.close() }
-                        else if (e.type == KeyEventType.KeyUp && settingsOpen) {
-                            if (appsPage) appsPage = false else settingsOpen = false
-                            Sounds.close()
-                        }
                         true
                     }
                     else -> false
@@ -270,12 +281,12 @@ fun LauncherScreen(state: LauncherState, isOverlay: Boolean = false) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.10f), Color.Black.copy(alpha = 0.40f)))))
 
         // Waehrend die Detailansicht offen ist, wird der Startbildschirm ausgeblendet (kein Fokus dahinter)
-        if (wlDetail == null) Column(Modifier.fillMaxSize().padding(start = 60.dp, end = 60.dp, top = 30.dp, bottom = 30.dp)) {
-            TopBar(weather = if (weatherOn) Weather.current.value else null, onSettings = { settingsOpen = true; Sounds.open() }, gear = gear, firstTileRef = if (wlShown) wlFirst else if (shown.isNotEmpty()) firstTile else null)
+        if (wlDetail == null) Column(Modifier.fillMaxSize().then(if (settingsOpen) Modifier.focusProperties { canFocus = false } else Modifier).padding(start = 60.dp, end = 60.dp, top = 30.dp, bottom = 30.dp)) {
+            TopBar(weather = if (weatherOn) Weather.current.value else null, onSettings = { settingsCat = null; settingsOpen = true; Sounds.open() }, gear = gear, firstTileRef = if (wlShown) wlFirst else if (shown.isNotEmpty()) firstTile else null)
 
             if (greetingOn) {
                 Spacer(Modifier.height(if (wlShown) 12.dp else 22.dp))
-                Greeting(introP, resumeTick)
+                Greeting(introP, LauncherMemory.homeTick.value)
             }
 
             if (wlShown) {
@@ -391,11 +402,10 @@ fun LauncherScreen(state: LauncherState, isOverlay: Boolean = false) {
 
         AnimatedVisibility(
             visible = settingsOpen,
-            enter = slideInHorizontally(tween(320)) { it } + fadeIn(tween(220)),
-            exit = slideOutHorizontally(tween(260)) { it } + fadeOut(tween(200)),
-            modifier = Modifier.align(Alignment.CenterEnd)
+            enter = fadeIn(tween(240)) + androidx.compose.animation.scaleIn(tween(320), initialScale = 1.03f),
+            exit = fadeOut(tween(180)) + androidx.compose.animation.scaleOut(tween(220), targetScale = 1.03f)
         ) {
-            SettingsPanel(state, apps, visible, wallpaper, showInputs, appsPage) { appsPage = it; Sounds.open() }
+            SettingsScreen(state, apps, visible, wallpaper, showInputs, settingsCat) { settingsOpen = false; Sounds.close() }
         }
     }
 }
@@ -568,10 +578,10 @@ private fun TopBar(weather: Weather.Now?, onSettings: () -> Unit, gear: FocusReq
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer { scaleX = s; scaleY = s }
-                    .then(if (f) Modifier.background(White, CircleShape) else Modifier.glass(CircleShape)),
+                    .then(if (f) Modifier.background(Accent, CircleShape) else Modifier.glass(CircleShape)),
                 contentAlignment = Alignment.Center
             ) {
-                Text("⚙", color = if (f) Color.Black else White, fontSize = 17.sp)
+                androidx.compose.foundation.Image(Look.IcGear, "Einstellungen", colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(if (f) Look.Ink else White), modifier = Modifier.size(19.dp))
             }
         }
         Spacer(Modifier.weight(1f))
@@ -672,248 +682,12 @@ private fun Pill(label: String, modifier: Modifier, onClick: () -> Unit) {
         modifier
             .onFocusChanged { f = it.isFocused; if (it.isFocused) Sounds.nav() }
             .clickable(remember { MutableInteractionSource() }, null) { Sounds.select(); onClick() }
-            .then(if (f) Modifier.background(White, shape) else Modifier.glass(shape))
+            .then(if (f) Modifier.background(Accent, shape) else Modifier.glass(shape))
             .padding(horizontal = padH, vertical = padV)
     ) {
-        Text(label, color = if (f) Color.Black else White, fontSize = fs.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = if (f) Look.Ink else White, fontSize = fs.sp, fontWeight = FontWeight.Medium)
     }
 }
-
-@Composable
-private fun SettingsPanel(
-    activity: LauncherState, apps: List<TvApp>, visible: List<String>, wallpaper: Int, showInputs: Boolean,
-    appsPage: Boolean, setAppsPage: (Boolean) -> Unit
-) {
-    val first = remember { FocusRequester() }
-    val appsEntry = remember { FocusRequester() }
-    val firstApp = remember { FocusRequester() }
-    var wasInApps by remember { mutableStateOf(false) }
-    LaunchedEffect(appsPage) {
-        delay(80)
-        try {
-            when {
-                appsPage -> firstApp.requestFocus()
-                wasInApps -> appsEntry.requestFocus()
-                else -> first.requestFocus()
-            }
-        } catch (_: Exception) { }
-        wasInApps = appsPage
-    }
-    val ordered = visible.mapNotNull { p -> apps.firstOrNull { it.packageName == p } } + apps.filter { it.packageName !in visible }
-    val shape = RoundedCornerShape(24.dp)
-    val learning = LauncherMemory.learningKey.value
-    val menuKey = LauncherMemory.menuKey.value
-
-    Column(
-        Modifier
-            .padding(18.dp)
-            .width(370.dp)
-            .fillMaxHeight()
-            .shadow(30.dp, shape)
-            .background(Brush.verticalGradient(listOf(Color(0xE6343440), Color(0xEB16161C))), shape)
-            .border(1.dp, Brush.verticalGradient(listOf(White.copy(alpha = 0.40f), White.copy(alpha = 0.06f))), shape)
-            .clip(shape)
-            .padding(horizontal = 26.dp, vertical = 26.dp)
-            .verticalScroll(rememberScrollState())
-    ) {
-        if (appsPage) {
-            Text("‹  Apps", color = White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Text("OK = ein/aus · ◀ ▶ = verschieben · Zurück = Einstellungen", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
-            ordered.forEachIndexed { i, app ->
-                ToggleRow(
-                    label = app.label,
-                    on = app.packageName in visible,
-                    onToggle = { activity.toggleVisible(app.packageName) },
-                    onMove = { d -> activity.move(app.packageName, d) },
-                    modifier = if (i == 0) Modifier.focusRequester(firstApp) else Modifier
-                )
-            }
-        } else {
-        Text("Einstellungen", color = White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(18.dp))
-        Section("Hintergrund")
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            WALLPAPERS.forEachIndexed { i, res ->
-                WallThumb(res, WALL_NAMES[i], i == wallpaper, if (i == 0) Modifier.focusRequester(first) else Modifier) { activity.setWallpaper(i) }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        val rot = activity.wallRotate.value
-        ActionRow("Automatisch wechseln", if (rot == 0) "Aus" else if (rot >= 60) "jede Stunde" else "alle $rot min") {
-            activity.setWallRotate(ROTATE_STEPS[(ROTATE_STEPS.indexOf(rot).coerceAtLeast(0) + 1) % ROTATE_STEPS.size])
-        }
-        Spacer(Modifier.height(18.dp))
-        Section("Startbildschirm")
-        ActionRow("Apps ein-/ausblenden", "${visible.count { p -> apps.any { it.packageName == p } }} sichtbar", Modifier.focusRequester(appsEntry)) { setAppsPage(true) }
-        Spacer(Modifier.height(18.dp))
-        Section("Watchlist „Als Nächstes“")
-        if (Watchlist.connected.value) {
-            ToggleRow("Auf dem Startbildschirm zeigen", activity.watchlistOn.value, { activity.setWatchlistOn(!activity.watchlistOn.value) }, null)
-            val wr = activity.wlRotate.value
-            ActionRow("Kategorien automatisch wechseln", if (wr == 0) "Aus" else if (wr >= 60) "jede Minute" else "alle $wr s") { activity.cycleWlRotate() }
-            ActionRow("Konto", Watchlist.email.value.ifBlank { "verbunden" }) { activity.openWatchlistLogin() }
-        } else {
-            ActionRow("Watchlist verbinden", "Anmelden") { activity.openWatchlistLogin() }
-        }
-        Spacer(Modifier.height(18.dp))
-        Section("Begrüßung & Effekte")
-        ToggleRow("Begrüßung (Guten Morgen …)", activity.greeting.value, { activity.setGreeting(!activity.greeting.value) }, null)
-        ToggleRow("Klick-Sounds", activity.sounds.value, { activity.setSounds(!activity.sounds.value) }, null)
-        ToggleRow("Animationen", activity.animations.value, { activity.setAnimations(!activity.animations.value) }, null)
-        Spacer(Modifier.height(18.dp))
-        Section("Fernbedienung")
-        ToggleRow("Zurück lang drücken = Startbildschirm", activity.longBackHome.value, { activity.setLongBackHome(!activity.longBackHome.value) }, null)
-        when {
-            !activity.serviceActive -> Text("Home-Dienst ist nicht aktiv – Tastenbelegung nicht möglich.", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-            learning -> ActionRow("Jetzt gewünschte Taste drücken …", "Zurück = Abbrechen") { }
-            else -> ActionRow("Zusätzliche Taste anlernen", LauncherMemory.keyName(menuKey)) { activity.startLearningKey() }
-        }
-        if (menuKey != 0 && !learning && activity.serviceActive) ActionRow("Zusätzliche Taste ausschalten", null) { activity.disableMenuKey() }
-        if (activity.serviceActive) Remap.slots.forEach { sl ->
-            val missing = activity.remapTargetMissing(sl)
-            ToggleRow(
-                "${sl.label} → ${sl.targetName}" + if (missing) " (nicht installiert)" else "",
-                activity.remap.value[sl.id] ?: true, { activity.toggleRemap(sl.id) }, null
-            )
-        }
-        Spacer(Modifier.height(18.dp))
-        Section("Bildschirmschoner & Ausschalten")
-        if (activity.canWritePower) {
-            ActionRow("Bildschirmschoner startet nach", Power.label(activity.screensaverMin.value)) { activity.cycleScreensaver() }
-            ActionRow("TV ausschalten nach", Power.label(activity.sleepMin.value)) { activity.cycleSleep() }
-        } else {
-            Text("Zum Einstellen einmalig per adb freischalten (siehe Anleitung).", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-        }
-        ActionRow("Bildschirmschoner jetzt starten", null) { activity.startScreensaver() }
-        Spacer(Modifier.height(18.dp))
-        Section("Updates")
-        UpdateRows()
-        Spacer(Modifier.height(18.dp))
-        Section("System")
-        ToggleRow("Temperatur Aachen", activity.weather.value, { activity.setWeather(!activity.weather.value) }, null)
-        ToggleRow("Eingänge (HDMI) anzeigen", showInputs, { activity.setShowInputs(!showInputs) }, null)
-        ActionRow(if (activity.isFireTv) "Fire TV Einstellungen" else "TV-Einstellungen", null) { activity.openSystemSettings() }
-        if (activity.isGoogleTv) {
-            ToggleRow(if (activity.stockBusy.value) "Google-TV-Startseite …" else "Google-TV-Startseite erreichbar", activity.stockOn.value, { activity.toggleStockHome() }, null)
-            Text(
-                activity.stockMsg.value ?: if (activity.stockOn.value) "Aus = Home-Taste öffnet immer diesen Launcher." else "Abgeschaltet – Home öffnet immer diesen Launcher.",
-                color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-            )
-            if (activity.stockOn.value) ActionRow(activity.stockHomeLabel, null) { activity.openStockHome() }
-        } else {
-            ActionRow(activity.stockHomeLabel, null) { activity.openStockHome() }
-        }
-        }
-    }
-}
-
-@Composable
-private fun UpdateRows() {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val latest = Updater.latest.value
-    val pct = Updater.progress.value
-    val checking = Updater.checking.value
-    val avail = latest.isNotEmpty() && Updater.available(ctx)
-    val installed = remember { Updater.installed(ctx) }
-    when {
-        pct >= 0 -> ActionRow("Lade Update …", "$pct %") { }
-        avail -> ActionRow("Update ${latest.removePrefix("v")} installieren", "Installiert: $installed") { Updater.install(ctx) }
-        else -> ActionRow(if (checking) "Suche nach Updates …" else "Nach Updates suchen", "Version $installed") {
-            scope.launch { Updater.check(ctx, manual = true) }
-        }
-    }
-    ToggleRow("Automatisch nach Updates suchen", Updater.autoEnabled(ctx), { Updater.setAutoEnabled(ctx, !Updater.autoEnabled(ctx)) }, null)
-    Updater.status.value?.let {
-        Text(it, color = Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-    }
-}
-
-@Composable
-private fun Section(t: String) {
-    Text(t.uppercase(), color = Muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, modifier = Modifier.padding(bottom = 8.dp))
-}
-
-@Composable
-private fun WallThumb(res: Int, name: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    var f by remember { mutableStateOf(false) }
-    val s by animateFloatAsState(if (f) 1.08f else 1f, Smooth, label = "wall")
-    Column {
-        Box(
-            modifier
-                .size(92.dp, 52.dp)
-                .onFocusChanged { f = it.isFocused; if (it.isFocused) Sounds.nav() }
-                .clickable(remember { MutableInteractionSource() }, null) { Sounds.select(); onClick() }
-        ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { scaleX = s; scaleY = s }
-                    .clip(RoundedCornerShape(9.dp))
-                    .border(if (selected || f) 2.dp else 1.dp, if (selected || f) White else White.copy(alpha = 0.15f), RoundedCornerShape(9.dp))
-            ) {
-                Image(painterResource(res), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            }
-        }
-        Text(name, color = if (selected) White else Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 5.dp))
-    }
-}
-
-@Composable
-private fun ToggleRow(label: String, on: Boolean, onToggle: () -> Unit, onMove: ((Int) -> Unit)?, modifier: Modifier = Modifier) {
-    var f by remember { mutableStateOf(false) }
-    val knob by animateDpAsState(if (on) 15.dp else 0.dp, spring(0.7f, Spring.StiffnessMedium), label = "knob")
-    val shape = RoundedCornerShape(10.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp)
-            .then(modifier)
-            .then(if (f) Modifier.glass(shape, focused = true) else Modifier)
-            .onFocusChanged { f = it.isFocused; if (it.isFocused) Sounds.nav() }
-            .onPreviewKeyEvent { e ->
-                if (onMove != null && on && e.type == KeyEventType.KeyDown && (e.key == Key.DirectionLeft || e.key == Key.DirectionRight)) {
-                    LauncherMemory.lastNavKey = SystemClock.uptimeMillis()
-                    Sounds.nav()
-                    onMove(if (e.key == Key.DirectionLeft) -1 else 1); true
-                } else false
-            }
-            .clickable(remember { MutableInteractionSource() }, null) { Sounds.select(); onToggle() }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, color = White, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Box(
-            Modifier.size(34.dp, 19.dp).clip(RoundedCornerShape(10.dp))
-                .background(if (on) Color(0xFF34C759) else White.copy(alpha = 0.2f))
-                .padding(2.dp)
-        ) {
-            Box(Modifier.padding(start = knob).size(15.dp).clip(CircleShape).background(White))
-        }
-    }
-}
-
-@Composable
-private fun ActionRow(label: String, value: String?, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    var f by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(10.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp)
-            .then(modifier)
-            .then(if (f) Modifier.glass(shape, focused = true) else Modifier)
-            .onFocusChanged { f = it.isFocused; if (it.isFocused) Sounds.nav() }
-            .clickable(remember { MutableInteractionSource() }, null) { Sounds.select(); onClick() }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, color = White, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (value != null) Text(value, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
-        Text("›", color = Muted, fontSize = 16.sp, modifier = Modifier.padding(start = 6.dp))
-    }
-}
-
 
 // ---------------- Watchlist "Als Nächstes" ----------------
 
@@ -1051,13 +825,13 @@ private fun TabRail(
                     .focusProperties { this.right = right; this.up = up }
                     .onFocusChanged { st -> f = st.isFocused; if (st.isFocused) Sounds.nav() }
                     .clickable(remember { MutableInteractionSource() }, null) { Sounds.open(); onSearch() }
-                    .background(if (f) White else White.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
+                    .background(if (f) Accent else White.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("⌕", color = if (f) Color.Black else White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text("⌕", color = if (f) Look.Ink else White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(7.dp))
-                Text("Suchen", fontSize = 11.sp, color = if (f) Color.Black else White, fontWeight = FontWeight.SemiBold)
+                Text("Suchen", fontSize = 11.sp, color = if (f) Look.Ink else White, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(3.dp))
         }
@@ -1075,15 +849,15 @@ private fun TabRail(
                     }
                     .onFocusChanged { st -> f = st.isFocused; if (st.isFocused) { Sounds.nav(); if (!sel) onTab(t.id) } }
                     .clickable(remember { MutableInteractionSource() }, null) { right.let { r -> try { r.requestFocus() } catch (_: Exception) { } } }
-                    .background(if (f) White else Color.Transparent, RoundedCornerShape(8.dp))
+                    .background(if (f) Accent else Color.Transparent, RoundedCornerShape(8.dp))
                     .padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(Modifier.size(5.dp).background(if (sel) (if (f) Color.Black else Accent) else Color.Transparent, CircleShape))
+                Box(Modifier.size(5.dp).background(if (sel) (if (f) Look.Ink else Accent) else Color.Transparent, CircleShape))
                 Spacer(Modifier.width(7.dp))
                 Text(
                     t.label, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (f) Color.Black else if (sel) White else White.copy(alpha = 0.7f),
+                    color = if (f) Look.Ink else if (sel) White else White.copy(alpha = 0.7f),
                     fontWeight = if (sel || f) FontWeight.SemiBold else FontWeight.Medium
                 )
             }
@@ -1125,9 +899,9 @@ internal fun WatchCard(it: RowCard, modifier: Modifier, onFocus: () -> Unit, onC
                 Text(it.subtitle, color = White.copy(alpha = 0.8f), fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
             }
             if (it.progress != null) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(White.copy(alpha = 0.18f))) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(it.progress).background(White))
+                Box(Modifier.fillMaxHeight().fillMaxWidth(it.progress).background(Accent))
             }
-            Box(Modifier.fillMaxSize().border(if (f) 2.dp else 1.dp, if (f) White else White.copy(alpha = 0.15f), shape))
+            Box(Modifier.fillMaxSize().border(if (f) 2.dp else 1.dp, if (f) Accent else White.copy(alpha = 0.15f), shape))
         }
     }
 }
@@ -1220,10 +994,10 @@ private fun DetailButton(label: String, primary: Boolean, modifier: Modifier, on
         Box(
             Modifier
                 .graphicsLayer { scaleX = s; scaleY = s; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
-                .then(if (f) Modifier.background(White, shape) else if (primary) Modifier.glass(shape, focused = true) else Modifier.glass(shape))
+                .then(if (f) Modifier.background(Accent, shape) else if (primary) Modifier.glass(shape, focused = true) else Modifier.glass(shape))
                 .padding(horizontal = 22.dp, vertical = 11.dp)
         ) {
-            Text(label, color = if (f) Color.Black else White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(label, color = if (f) Look.Ink else White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

@@ -38,14 +38,27 @@ class MainActivity : ComponentActivity() {
             addDataScheme("package")
         }
         ContextCompat.registerReceiver(this, pkgReceiver, f, ContextCompat.RECEIVER_EXPORTED)
-        setContent { LauncherScreen(state) }
+        setContent { LauncherTheme { LauncherScreen(state) } }
+        takeOpen(intent)
         takeConfig(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        // Neuer Aufruf (Home-Taste, Home-Dienst): Intro abspielen – Rueckkehr per Zurueck kommt ohne neuen Intent
+        if (!takeOpen(intent) && intent.getStringExtra("config") == null) LauncherMemory.introWanted = true
         takeConfig(intent)
+    }
+
+    /** Aus StreamTV: --es open settings → Einstellungen direkt oeffnen. */
+    private fun takeOpen(i: Intent?): Boolean {
+        val o = i?.getStringExtra("open") ?: return false
+        i.removeExtra("open")
+        LauncherMemory.introWanted = false
+        HomeRedirectService.instance?.hideOverlay()
+        LauncherMemory.openReq.value = o
+        return true
     }
 
     /**
